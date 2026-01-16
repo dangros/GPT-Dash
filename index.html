@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GPT-Dash</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="manifest.json">
+
+<style>
+body {
+  margin:0;
+  background:black;
+  font-family:Arial, sans-serif;
+  overflow:hidden;
+}
+canvas {
+  display:block;
+  margin:auto;
+  background:#0a0a0a;
+}
+#menu {
+  position:absolute;
+  inset:0;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  background:black;
+  color:white;
+}
+button {
+  padding:15px 30px;
+  font-size:18px;
+  margin:10px;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<div id="menu">
+  <h1>GPT-DASH</h1>
+  <button onclick="startGame()">Play</button>
+  <button onclick="fullscreen()">Fullscreen</button>
+</div>
+
+<canvas id="game" width="960" height="420"></canvas>
+
+<audio id="music" loop>
+  <source src="https://cdn.pixabay.com/audio/2022/03/15/audio_9b1dbb48fa.mp3">
+</audio>
+
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("service-worker.js");
+}
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const music = document.getElementById("music");
+const menu = document.getElementById("menu");
+
+let gravity=0.9, jumpPower=-13, speed=4;
+let frame=0, level=0, score=0;
+let inverted=false, ship=false, gameOver=false;
+
+const levels=[
+  {name:"Tutorial",rate:120,speed:4},
+  {name:"Easy",rate:100,speed:5},
+  {name:"Normal",rate:85,speed:6},
+  {name:"Hard",rate:70,speed:7},
+  {name:"Insane",rate:55,speed:8},
+  {name:"Demon",rate:45,speed:9}
+];
+
+const player={x:140,y:300,size:30,vy:0,grounded:false};
+let obstacles=[], coins=[], portals=[];
+
+document.addEventListener("keydown",e=>{
+  if(e.code==="Space") jump();
+  if(gameOver && e.code==="Enter") reset();
+});
+document.addEventListener("mousedown",jump);
+document.addEventListener("touchstart",jump);
+
+function startGame(){
+  menu.style.display="none";
+  music.volume=0.4;
+  music.play();
+  load();
+}
+
+function fullscreen(){
+  document.documentElement.requestFullscreen();
+}
+
+function jump(){
+  if(gameOver) return;
+  if(ship) player.vy=inverted?6:-6;
+  else if(player.grounded){
+    player.vy=inverted?12:jumpPower;
+    player.grounded=false;
+  }
+}
+
+function load(){
+  frame=0;
+  obstacles=[]; coins=[]; portals=[];
+  inverted=false; ship=false;
+  speed=levels[level].speed;
+  player.y=300; player.vy=0;
+  gameOver=false;
+}
+
+function reset(){
+  level=0; score=0;
+  load();
+}
+
+function spawn(){
+  if(frame%levels[level].rate===0)
+    obstacles.push({x:canvas.width,y:canvas.height-40,w:30,h:40});
+  if(frame%300===0)
+    coins.push({x:canvas.width,y:260,size:12});
+  if(frame%500===0)
+    portals.push({x:canvas.width,y:200,type:Math.random()>0.5?"gravity":"ship"});
+}
+
+function hit(a,b){
+  return a.x<b.x+(b.w||b.size*2)&&
+         a.x+a.size>b.x&&
+         a.y<b.y+(b.h||b.size*2)&&
+         a.y+a.size>b.y;
+}
+
+function update(){
+  if(gameOver) return;
+  frame++; score++;
+
+  if(!ship) player.vy+=inverted?-gravity:gravity;
+  player.y+=player.vy;
+
+  if(!inverted && player.y+player.size>=canvas.height){
+    player.y=canvas.height-player.size;
+    player.vy=0; player.grounded=true;
+  }
+  if(inverted && player.y<=0){
+    player.y=0; player.vy=0; player.grounded=true;
+  }
+
+  spawn();
+
+  obstacles.forEach(o=>o.x-=speed);
+  coins.forEach(c=>c.x-=speed);
+  portals.forEach(p=>p.x-=speed);
+
+  obstacles.forEach(o=>{ if(hit(player,o)) gameOver=true; });
+  coins.forEach((c,i)=>{ if(hit(player,c)){ score+=500; coins.splice(i,1); }});
+  portals.forEach((p,i)=>{
+    if(hit(player,p)){
+      if(p.type==="gravity") inverted=!inverted;
+      if(p.type==="ship") ship=!ship;
+      portals.splice(i,1);
+    }
+  });
+
+  if(frame>2000){
+    level++;
+    localStorage.setItem("level",level);
+    if(level>=levels.length) gameOver=true;
+    else load();
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  ctx.shadowBlur=15; ctx.shadowColor="#00eaff";
+  ctx.fillStyle="#00eaff";
+  ctx.fillRect(player.x,player.y,player.size,player.size);
+  ctx.shadowBlur=0;
+
+  ctx.fillStyle="red";
+  obstacles.forEach(o=>ctx.fillRect(o.x,o.y,o.w,o.h));
+
+  ctx.fillStyle="gold";
+  coins.forEach(c=>{
+    ctx.beginPath();
+    ctx.arc(c.x,c.y,c.size,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  portals.forEach(p=>{
+    ctx.fillStyle=p.type==="gravity"?"purple":"lime";
+    ctx.fillRect(p.x,p.y,20,60);
+  });
+
+  ctx.fillStyle="white";
+  ctx.fillText(`Level: ${levels[level]?.name||"Done"}`,20,25);
+  ctx.fillText(`Score: ${score}`,20,45);
+
+  if(gameOver){
+    ctx.font="40px Arial";
+    ctx.fillText("GAME OVER",360,210);
+    ctx.font="20px Arial";
+    ctx.fillText("Press ENTER",400,245);
+  }
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+level=parseInt(localStorage.getItem("level"))||0;
+loop();
+</script>
+
+</body>
+</html>
